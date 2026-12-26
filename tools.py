@@ -100,6 +100,20 @@ def _moderation_allowed(ctx: AgentContext, target_id: int, perm: str) -> None:
     raise ToolError(f"Недостаточно прав: у автора запроса нет разрешения «{label}» ({perm}).")
 
 
+def _ensure_bot_hierarchy(ctx: AgentContext, member: discord.Member, action: str) -> None:
+    """Discord разрешает модерацию, только если высшая роль бота строго выше роли участника."""
+    me = ctx.guild.me
+    if me is None or member.id == me.id or member.id == ctx.guild.owner_id:
+        return
+    if member.top_role >= me.top_role:
+        raise ToolError(
+            f"Discord не разрешает {action}: высшая роль участника {member.display_name} — "
+            f"«{member.top_role.name}» (позиция {member.top_role.position}), а высшая роль бота — "
+            f"«{me.top_role.name}» (позиция {me.top_role.position}). "
+            "Подними роль бота в списке ролей выше роли участника: права администратора не обходят иерархию ролей."
+        )
+
+
 def _clean_channel_name(raw: str) -> str:
     name = re.sub(r"\s+", "-", (raw or "").strip().lower())
     name = re.sub(r"[^\w\-\u0400-\u04FF]", "", name)
@@ -304,6 +318,7 @@ async def _timeout_member(ctx: AgentContext, args: dict[str, Any]) -> str:
     if me is not None and member.id == me.id:
         raise ToolError("Нельзя выдать тайм-аут самому боту.")
     _moderation_allowed(ctx, member.id, "moderate_members")
+    _ensure_bot_hierarchy(ctx, member, "выдать тайм-аут")
     await member.timeout(timedelta(minutes=minutes), reason=reason)
     return f"Участнику {member.display_name} ({member.id}) выдан тайм-аут на {minutes} мин. Причина: {reason}"
 
@@ -317,6 +332,7 @@ async def _kick_member(ctx: AgentContext, args: dict[str, Any]) -> str:
     if me is not None and member.id == me.id:
         raise ToolError("Нельзя кикнуть самого бота.")
     _moderation_allowed(ctx, member.id, "kick_members")
+    _ensure_bot_hierarchy(ctx, member, "кикнуть участника")
     await member.kick(reason=reason)
     return f"Участник {member.display_name} ({member.id}) кикнут. Причина: {reason}"
 
@@ -331,6 +347,7 @@ async def _ban_member(ctx: AgentContext, args: dict[str, Any]) -> str:
     if me is not None and member.id == me.id:
         raise ToolError("Нельзя забанить самого бота.")
     _moderation_allowed(ctx, member.id, "ban_members")
+    _ensure_bot_hierarchy(ctx, member, "забанить участника")
     await ctx.guild.ban(member, reason=reason, delete_message_seconds=delete_seconds)
     extra = f", сообщения за последние {delete_seconds} сек. удалены" if delete_seconds else ""
     return f"Участник {member.display_name} ({member.id}) забанен{extra}. Причина: {reason}"
@@ -405,6 +422,7 @@ async def _add_role(ctx: AgentContext, args: dict[str, Any]) -> str:
     me = ctx.guild.me
     if me is not None and role >= me.top_role:
         raise ToolError("Роль выше или равна высшей роли бота — Discord не позволит её выдать.")
+    _ensure_bot_hierarchy(ctx, member, "выдать роль участнику")
     await member.add_roles(role, reason=_reason(args))
     return f"Роль «{role.name}» выдана участнику {member.display_name} ({member.id})."
 
@@ -418,6 +436,7 @@ async def _remove_role(ctx: AgentContext, args: dict[str, Any]) -> str:
     me = ctx.guild.me
     if me is not None and role >= me.top_role:
         raise ToolError("Роль выше или равна высшей роли бота — Discord не позволит её снять.")
+    _ensure_bot_hierarchy(ctx, member, "снять роль с участника")
     await member.remove_roles(role, reason=_reason(args))
     return f"Роль «{role.name}» снята с участника {member.display_name} ({member.id})."
 
